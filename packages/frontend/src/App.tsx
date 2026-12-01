@@ -5,6 +5,7 @@ import { Card } from "./components/ui/card";
 import { fields, type Field, type Period } from "./data";
 import type { DraftField } from "./features/field-editor/geometry";
 
+const Inventory = lazy(() => import("./features/inventory/Inventory"));
 const FieldEditor = lazy(() => import("./features/field-editor/FieldEditor"));
 
 function FieldMap({ selected, onSelect }: { selected: Field; onSelect: (id: string) => void }) {
@@ -95,10 +96,17 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(fields[0]!.id);
   const [period, setPeriod] = useState<Period>("Month");
   const [crop, setCrop] = useState("All");
+  const [inventoryOpen, setInventoryOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [draftFields, setDraftFields] = useState<DraftField[]>([
     { id: "first-field", name: "Field 1", closed: false, boundary: [], objects: [] },
   ]);
+  if (inventoryOpen)
+    return (
+      <Suspense fallback={<main role="status">Loading inventory…</main>}>
+        <Inventory onBack={() => setInventoryOpen(false)} />
+      </Suspense>
+    );
   if (editorOpen) {
     return (
       <Suspense
@@ -149,6 +157,7 @@ export default function App() {
           </div>
           <div className="overview-actions">
             <div className="sample">Sample data · not connected</div>
+            <Button onClick={() => setInventoryOpen(true)}>Inventory</Button>
             <Button variant="outline" onClick={() => setEditorOpen(true)}>
               Open field editor
             </Button>
