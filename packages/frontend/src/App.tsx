@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Leaf, Sprout, MapPin, Droplets, ArrowUpRight } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { fields, type Field, type Period } from "./data";
+import type { DraftField } from "./features/field-editor/geometry";
+
+const Inventory = lazy(() => import("./features/inventory/Inventory"));
+const FieldEditor = lazy(() => import("./features/field-editor/FieldEditor"));
 
 function FieldMap({ selected, onSelect }: { selected: Field; onSelect: (id: string) => void }) {
   return (
@@ -92,6 +96,69 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(fields[0]!.id);
   const [period, setPeriod] = useState<Period>("Month");
   const [crop, setCrop] = useState("All");
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [history, setHistory] = useState<{
+    past: DraftField[][];
+    fields: DraftField[];
+    future: DraftField[][];
+  }>({
+    past: [],
+    fields: [{ id: "first-field", name: "Field 1", closed: false, boundary: [], objects: [] }],
+    future: [],
+  });
+
+  function changeFields(update: (fields: DraftField[]) => DraftField[]) {
+    setHistory(({ past, fields }) => ({
+      past: [...past.slice(-99), fields],
+      fields: update(fields),
+      future: [],
+    }));
+  }
+
+  function undoFieldEdit() {
+    setHistory((state) => {
+      const fields = state.past.at(-1);
+      return fields
+        ? { past: state.past.slice(0, -1), fields, future: [state.fields, ...state.future] }
+        : state;
+    });
+  }
+
+  function redoFieldEdit() {
+    setHistory((state) => {
+      const [fields, ...future] = state.future;
+      return fields ? { past: [...state.past, state.fields], fields, future } : state;
+    });
+  }
+
+  if (inventoryOpen)
+    return (
+      <Suspense fallback={<main role="status">Loading inventory…</main>}>
+        <Inventory onBack={() => setInventoryOpen(false)} />
+      </Suspense>
+    );
+  if (editorOpen) {
+    return (
+      <Suspense
+        fallback={
+          <main className="content" role="status">
+            Loading field editor…
+          </main>
+        }
+      >
+        <FieldEditor
+          fields={history.fields}
+          onChange={changeFields}
+          undo={undoFieldEdit}
+          redo={redoFieldEdit}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          onBack={() => setEditorOpen(false)}
+        />
+      </Suspense>
+    );
+  }
   const selected = fields.find((f) => f.id === selectedId) ?? fields[0]!;
   const visible = crop === "All" ? fields : fields.filter((f) => f.crop === crop);
   return (
@@ -123,7 +190,13 @@ export default function App() {
             </h1>
             <p className="muted">Here's a little look at your farm.</p>
           </div>
-          <div className="sample">Sample data · not connected</div>
+          <div className="overview-actions">
+            <div className="sample">Sample data · not connected</div>
+            <Button onClick={() => setInventoryOpen(true)}>Inventory</Button>
+            <Button variant="outline" onClick={() => setEditorOpen(true)}>
+              Open field editor
+            </Button>
+          </div>
         </header>
         <section className="intro">
           <div>
