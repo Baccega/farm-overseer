@@ -30,7 +30,11 @@ describe("generateGrid", () => {
       [5, 15],
       [0, 15],
     ]);
-    const result = generateGrid(field, "plant", 5);
+    const result = generateGrid(field, "plant", 5, [
+      coordinate(0, 0),
+      coordinate(15, 0),
+      coordinate(0, 15),
+    ]);
     expect(
       result.coordinates?.map(({ lat, lng }) => [
         Math.round((lng - longitude) * metersPerLongitude),
@@ -52,7 +56,7 @@ describe("generateGrid", () => {
     ]);
   });
 
-  it("follows the first boundary edge and skips existing points of the same kind", () => {
+  it("follows the selected first row and skips existing points of the same kind", () => {
     const field = fieldFrom([
       [0, 0],
       [6, 8],
@@ -60,34 +64,32 @@ describe("generateGrid", () => {
       [-8, 6],
     ]);
     field.objects.push({ ...coordinate(0, 0), id: "plant", kind: "plant" });
-    const plants = generateGrid(field, "plant", 5).coordinates;
+    const plants = generateGrid(field, "plant", 5, [
+      coordinate(0, 0),
+      coordinate(6, 8),
+      coordinate(-8, 6),
+    ]).coordinates;
     expect(plants).toHaveLength(8);
     expect(plants?.[0]?.lat).toBeCloseTo(coordinate(3, 4).lat, 9);
     expect(plants?.[0]?.lng).toBeCloseTo(coordinate(3, 4).lng, 9);
-    expect(generateGrid(field, "pole", 5).coordinates).toHaveLength(9);
+    expect(
+      generateGrid(field, "pole", 5, [coordinate(0, 0), coordinate(6, 8), coordinate(-8, 6)])
+        .coordinates,
+    ).toHaveLength(9);
   });
 
-  it("rejects open, flat, or excessively dense grids", () => {
-    const field = fieldFrom([
-      [0, 0],
-      [20, 0],
-      [20, 20],
-      [0, 20],
-    ]);
-    expect(generateGrid({ ...field, closed: false }, "pole", 5).error).toMatch(/Close/);
-    expect(generateGrid(field, "pole", 0).error).toMatch(/greater than zero/);
-    expect(generateGrid(field, "pole", 0.05).error).toMatch(/larger spacing/);
-    expect(
-      generateGrid(
-        fieldFrom([
-          [0, 0],
-          [10, 0],
-          [20, 0],
-        ]),
-        "pole",
-        5,
-      ).error,
-    ).toMatch(/area/);
+  it("uses the third click for the last row and works with no closed boundary", () => {
+    const field = { ...fieldFrom([]), closed: false };
+    const first = coordinate(0, 0);
+    const end = coordinate(12, 0);
+    const last = coordinate(6, -7);
+    const result = generateGrid(field, "pole", 5, [first, end, last]);
+    expect(result.coordinates).toHaveLength(6);
+    expect(result.coordinates?.[2]?.lng).toBeCloseTo(end.lng, 9);
+    expect(result.coordinates?.[5]?.lat).toBeCloseTo(last.lat, 9);
+    expect(generateGrid(field, "pole", 5, [first, first, last]).error).toMatch(/different end/);
+    expect(generateGrid(field, "pole", 5, [first, end, end]).error).toMatch(/off the first row/);
+    expect(generateGrid(field, "pole", 0.05, [first, end, last]).error).toMatch(/larger spacing/);
   });
 });
 

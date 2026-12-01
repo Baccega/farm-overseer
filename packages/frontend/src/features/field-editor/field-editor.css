@@ -155,3 +155,33 @@
     height: clamp(320px, 55vh, 540px);
   }
 }
+
+.field-map-canvas[data-tool="grid"] {
+  cursor: crosshair;
+}
+
+.field-map-search {
+  padding: 10px 12px 0;
+}
+
+.field-map-search label {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.field-map-search input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.field-map-search .field-editor-row {
+  align-items: end;
+}
+
+.field-map-search-results {
+  display: grid;
+  justify-items: start;
+}

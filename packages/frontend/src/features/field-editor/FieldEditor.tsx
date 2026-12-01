@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
+import { useHotkey } from "@tanstack/react-hotkeys";
+import { MapSearch } from "./MapSearch";
 import { Hand, MousePointer2, Pentagon, Sprout, UtilityPole } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -20,11 +22,16 @@ const instructions: Record<Tool, string> = {
   boundary: "Click the map to add boundary corners, then close the boundary.",
   plant: "Click the map to place a plant.",
   pole: "Click the map to place a pole.",
+  grid: "Click the first point.",
 };
 
 type Props = {
   fields: DraftField[];
   onChange: (update: (fields: DraftField[]) => DraftField[]) => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   onBack: () => void;
 };
 
@@ -32,22 +39,56 @@ function draftId() {
   return crypto.getRandomValues(new Uint32Array(4)).join("-");
 }
 
-export default function FieldEditor({ fields, onChange, onBack }: Props) {
-  const [fieldId, setFieldId] = useState(fields[0]!.id);
+export default function FieldEditor({
+  fields,
+  onChange,
+  undo,
+  redo,
+  canUndo,
+  canRedo,
+  onBack,
+}: Props) {
+  const [requestedFieldId, setFieldId] = useState(fields[0]!.id);
   const [tool, setTool] = useState<Tool>("select");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [kind, setKind] = useState<ObjectKind>("plant");
   const [spacing, setSpacing] = useState("5");
-  const [coordinateText, setCoordinateText] = useState("");
   const [location, setLocation] = useState<Coordinates | null>(null);
-  const [locationError, setLocationError] = useState("");
+  const [gridAnchors, setGridAnchors] = useState<Coordinates[]>([]);
   const [gridMessage, setGridMessage] = useState("");
 
-  const field = fields.find((draft) => draft.id === fieldId)!;
+  const field = fields.find((draft) => draft.id === requestedFieldId) ?? fields[0]!;
+  const fieldId = field.id;
   const corner = field.boundary.find((point) => point.id === selectedId);
   const object = field.objects.find((point) => point.id === selectedId);
   const selection = corner ?? object;
   const plantCount = field.objects.filter((point) => point.kind === "plant").length;
+
+  function changeTool(next: Tool) {
+    setTool(next);
+    setGridAnchors([]);
+    setGridMessage("");
+  }
+
+  function applyHistory(action: () => void) {
+    changeTool("select");
+    setSelectedId(null);
+    action();
+  }
+
+  useHotkey("Mod+Z", () => applyHistory(undo), { enabled: canUndo, ignoreInputs: true });
+  useHotkey("Mod+Shift+Z", () => applyHistory(redo), { enabled: canRedo, ignoreInputs: true });
+  useHotkey(
+    "Control+Y",
+    (event) => {
+      if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
+        event.preventDefault();
+        applyHistory(redo);
+      }
+    },
+    { enabled: canRedo, ignoreInputs: true, preventDefault: false, stopPropagation: false },
+  );
+  useHotkey("Escape", () => changeTool("select"), { enabled: tool === "grid", ignoreInputs: true });
 
   function updateField(update: (draft: DraftField) => DraftField) {
     onChange((drafts) => drafts.map((draft) => (draft.id === fieldId ? update(draft) : draft)));
@@ -56,8 +97,7 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
   function selectField(id: string) {
     setFieldId(id);
     setSelectedId(null);
-    setTool("select");
-    setGridMessage("");
+    changeTool("select");
   }
 
   function addField() {
@@ -70,6 +110,10 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
   }
 
   function place(position: Coordinates) {
+    if (tool === "grid") {
+      addGridPoint(position);
+      return;
+    }
     if (tool === "select") setSelectedId(null);
     if (tool === "select" || tool === "pan" || (tool === "boundary" && field.closed)) return;
     const point = { id: draftId(), lat: position.lat, lng: position.lng };
@@ -114,9 +158,18 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
     setGridMessage("");
   }
 
-  function addGrid(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const result = generateGrid(field, kind, Number(spacing));
+  function addGridPoint(position: Coordinates) {
+    const [first, end] = gridAnchors;
+    if (!first || !end) {
+      if (first?.lat === position.lat && first.lng === position.lng) {
+        setGridMessage("Select a different end for the first row.");
+        return;
+      }
+      setGridAnchors([...gridAnchors, position]);
+      setGridMessage("");
+      return;
+    }
+    const result = generateGrid(field, kind, Number(spacing), [first, end, position]);
     if (result.error !== undefined) {
       setGridMessage(result.error);
       return;
@@ -131,30 +184,9 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
       return;
     }
     updateField((draft) => ({ ...draft, objects: [...draft.objects, ...points] }));
-    setTool("select");
+    changeTool("select");
     setSelectedId(null);
     setGridMessage(`Added ${points.length} ${kind}${points.length === 1 ? "" : "s"}.`);
-  }
-
-  function goToCoordinates(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parts = coordinateText.split(",").map((part) => part.trim());
-    const [lat, lng] = parts.map(Number);
-    if (
-      parts.length !== 2 ||
-      parts.some((part) => !part) ||
-      lat === undefined ||
-      lng === undefined ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      Math.abs(lat) > 85 ||
-      Math.abs(lng) > 180
-    ) {
-      setLocationError("Enter a latitude from −85 to 85 and a longitude from −180 to 180.");
-      return;
-    }
-    setLocationError("");
-    setLocation({ lat, lng });
   }
 
   return (
@@ -170,6 +202,7 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
       </header>
       <div className="field-editor-layout">
         <Card className="field-editor-map">
+          <MapSearch onLocation={setLocation} />
           <div className="field-editor-tools" role="group" aria-label="Map tools">
             {tools.map(({ id, label, icon: Icon }) => (
               <Button
@@ -177,17 +210,34 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
                 variant={tool === id ? "default" : "ghost"}
                 size="sm"
                 aria-pressed={tool === id}
-                onClick={() => setTool(id)}
+                onClick={() => changeTool(id)}
               >
                 <Icon size={16} aria-hidden="true" /> {label}
               </Button>
             ))}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canUndo}
+              onClick={() => applyHistory(undo)}
+            >
+              Undo
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canRedo}
+              onClick={() => applyHistory(redo)}
+            >
+              Redo
+            </Button>
           </div>
           <FieldMapCanvas
             field={field}
             tool={tool}
             selectedId={selectedId}
             location={location}
+            gridAnchors={gridAnchors}
             onPlace={place}
             onSelect={setSelectedId}
             onMove={move}
@@ -196,7 +246,11 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
             <span>
               {tool === "boundary" && field.closed
                 ? "Drag a corner to edit the closed boundary."
-                : instructions[tool]}
+                : tool === "grid" && gridAnchors.length === 1
+                  ? "Click the last point in the first row."
+                  : tool === "grid" && gridAnchors.length === 2
+                    ? "Click any point on the last row."
+                    : instructions[tool]}
             </span>
             <span>
               <kbd>Space</kbd> pan · <kbd>Ctrl</kbd> disable snap
@@ -243,8 +297,7 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
                 disabled={field.boundary.length < 3}
                 onClick={() => {
                   updateField((draft) => ({ ...draft, closed: true }));
-                  setTool("select");
-                  setGridMessage("");
+                  changeTool("select");
                 }}
               >
                 Close boundary
@@ -253,7 +306,12 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
           </Card>
           <Card className="field-editor-panel">
             <h2>Object grid</h2>
-            <form onSubmit={addGrid}>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                changeTool("grid");
+              }}
+            >
               <div className="field-editor-row">
                 <label>
                   Object
@@ -266,19 +324,32 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
                   </select>
                 </label>
                 <label>
-                  Spacing (m)
+                  Target spacing (m)
                   <input
                     type="number"
                     step="any"
+                    required
+                    min="0.001"
                     value={spacing}
                     onChange={(event) => setSpacing(event.target.value)}
                   />
                 </label>
               </div>
-              <p className="muted">The grid follows the first boundary edge.</p>
-              <Button type="submit" size="sm" disabled={!field.closed}>
-                Generate grid
-              </Button>
+
+              {tool === "grid" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => changeTool("select")}
+                >
+                  Cancel grid
+                </Button>
+              ) : (
+                <Button type="submit" size="sm">
+                  Start grid
+                </Button>
+              )}
               <p className="muted" role="status">
                 {gridMessage}
               </p>
@@ -295,27 +366,6 @@ export default function FieldEditor({ fields, onChange, onBack }: Props) {
               </Button>
             </Card>
           )}
-          <Card className="field-editor-panel">
-            <h2>Map location</h2>
-            <form onSubmit={goToCoordinates}>
-              <label>
-                Latitude, longitude
-                <input
-                  value={coordinateText}
-                  placeholder="46.6700, 11.1600"
-                  onChange={(event) => setCoordinateText(event.target.value)}
-                />
-              </label>
-              <Button type="submit" size="sm" variant="outline">
-                Go to coordinates
-              </Button>
-              {locationError && (
-                <p className="muted" role="alert">
-                  {locationError}
-                </p>
-              )}
-            </form>
-          </Card>
         </div>
       </div>
     </main>

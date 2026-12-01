@@ -3,13 +3,14 @@ import * as L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { snapPoint, type Coordinates, type DraftField, type MapPoint } from "./geometry";
 
-export type Tool = "select" | "pan" | "boundary" | "plant" | "pole";
+export type Tool = "select" | "pan" | "boundary" | "plant" | "pole" | "grid";
 
 type Props = {
   field: DraftField;
   tool: Tool;
   selectedId: string | null;
   location: Coordinates | null;
+  gridAnchors: Coordinates[];
   onPlace: (position: Coordinates) => void;
   onSelect: (id: string) => void;
   onMove: (id: string, position: Coordinates) => void;
@@ -23,6 +24,7 @@ export function FieldMapCanvas({
   tool,
   selectedId,
   location,
+  gridAnchors,
   onPlace,
   onSelect,
   onMove,
@@ -35,9 +37,15 @@ export function FieldMapCanvas({
   const ctrlHeld = useRef(false);
 
   const place = useEffectEvent((event: L.LeafletMouseEvent) => {
-    if (!spaceHeld.current && tool !== "pan") onPlace(event.latlng);
+    if (!spaceHeld.current && tool !== "pan") onPlace(event.latlng.wrap());
   });
-  const select = useEffectEvent((id: string) => onSelect(id));
+  const select = useEffectEvent((point: MapPoint) => {
+    if (tool === "grid") {
+      if (!spaceHeld.current) onPlace({ lat: point.lat, lng: point.lng });
+    } else {
+      onSelect(point.id);
+    }
+  });
   const move = useEffectEvent((id: string, position: Coordinates) => onMove(id, position));
   const fitField = useEffectEvent((map: L.Map) => {
     const points = [...field.boundary, ...field.objects];
@@ -48,13 +56,16 @@ export function FieldMapCanvas({
     const element = container.current!;
     const map = L.map(element, { maxZoom: 23, doubleClickZoom: false }).setView([46.67, 11.16], 16);
     mapRef.current = map;
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-      maxNativeZoom: 19,
-      maxZoom: 23,
-      referrerPolicy: "strict-origin-when-cross-origin",
-    }).addTo(map);
+    L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution:
+          '<a href="https://goto.arcgisonline.com/maps/World_Imagery">Esri World Imagery</a> · Vantor, Earthstar Geographics, GIS User Community',
+        maxNativeZoom: 20,
+        maxZoom: 23,
+        referrerPolicy: "strict-origin-when-cross-origin",
+      },
+    ).addTo(map);
     L.control.scale({ imperial: false }).addTo(map);
     map.on("click", place);
 
@@ -123,6 +134,23 @@ export function FieldMapCanvas({
     if (location) mapRef.current?.setView(location, 19, { animate: false });
   }, [location]);
 
+  useEffect(() => {
+    if (!gridAnchors.length) return;
+    const layers = L.layerGroup().addTo(mapRef.current!);
+    L.polyline(gridAnchors, guideStyle).addTo(layers);
+    for (const point of gridAnchors) {
+      L.circleMarker(point, {
+        ...guideStyle,
+        radius: 5,
+        dashArray: undefined,
+        fillOpacity: 1,
+      }).addTo(layers);
+    }
+    return () => {
+      layers.remove();
+    };
+  }, [gridAnchors]);
+
   const { boundary, closed, objects } = field;
   useEffect(() => {
     const map = mapRef.current!;
@@ -146,7 +174,7 @@ export function FieldMapCanvas({
       }).addTo(layers);
       marker.getElement()?.setAttribute("aria-label", label);
       markers.current.set(point.id, marker);
-      marker.on("click", () => select(point.id));
+      marker.on("click", () => select(point));
 
       let raw = marker.getLatLng();
       let anchors: Coordinates[] = [];

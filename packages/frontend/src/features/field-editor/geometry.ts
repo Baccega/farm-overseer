@@ -56,62 +56,48 @@ function insidePolygon({ x, y }: Point, polygon: Point[]) {
   return inside;
 }
 
-export function generateGrid(field: DraftField, kind: ObjectKind, spacing: number) {
-  const [origin, next] = field.boundary;
-  if (!field.closed || field.boundary.length < 3 || !origin || !next) {
-    return { error: "Close the field boundary before generating a grid." };
-  }
+export function generateGrid(
+  field: DraftField,
+  kind: ObjectKind,
+  spacing: number,
+  [origin, end, outer]: [Coordinates, Coordinates, Coordinates],
+) {
   if (!Number.isFinite(spacing) || spacing <= 0) {
     return { error: "Enter a spacing greater than zero." };
   }
-
   const projection = localProjection(origin);
-  const edge = projection.project(next);
+  const edge = projection.project(end);
   const length = Math.hypot(edge.x, edge.y);
-  if (length < edgeTolerance) {
-    return { error: "Move the first two boundary corners apart to set the grid direction." };
-  }
+  if (length < edgeTolerance) return { error: "Select a different end for the first row." };
 
   const cos = edge.x / length;
   const sin = edge.y / length;
-  const toGrid = ({ x, y }: Point) => ({ x: x * cos + y * sin, y: y * cos - x * sin });
-  const polygon = field.boundary.map((point) => toGrid(projection.project(point)));
-  const area = polygon.reduce((sum, point, index) => {
-    const nextPoint = polygon[(index + 1) % polygon.length]!;
-    return sum + point.x * nextPoint.y - point.y * nextPoint.x;
-  }, 0);
-  if (Math.abs(area) < edgeTolerance) {
-    return { error: "Draw a boundary that encloses an area." };
-  }
+  const side = projection.project(outer);
+  const width = side.y * cos - side.x * sin;
+  if (Math.abs(width) < edgeTolerance) return { error: "Select a point off the first row." };
 
-  const xValues = polygon.map((point) => point.x);
-  const yValues = polygon.map((point) => point.y);
-  const minColumn = Math.ceil((Math.min(...xValues) - edgeTolerance) / spacing);
-  const maxColumn = Math.floor((Math.max(...xValues) + edgeTolerance) / spacing);
-  const minRow = Math.ceil((Math.min(...yValues) - edgeTolerance) / spacing);
-  const maxRow = Math.floor((Math.max(...yValues) + edgeTolerance) / spacing);
-  const limitError = {
-    error: `Use a larger spacing. Each grid can add up to ${gridLimit} points.`,
-  };
-  if ((maxColumn - minColumn + 1) * (maxRow - minRow + 1) > 20_000) {
-    return limitError;
+  // Fit whole intervals between the chosen endpoints.
+  const columns = Math.max(1, Math.round(length / spacing));
+  const rows = Math.max(1, Math.round(Math.abs(width) / spacing));
+  if ((columns + 1) * (rows + 1) > gridLimit) {
+    return { error: "Use a larger spacing. Each grid can contain up to " + gridLimit + " points." };
   }
-
+  const polygon = field.closed ? field.boundary.map((point) => projection.project(point)) : [];
   const existing = field.objects
     .filter((object) => object.kind === kind)
-    .map((object) => toGrid(projection.project(object)));
-  const duplicateTolerance = Math.min(spacing / 4, 0.1);
+    .map((point) => projection.project(point));
+  const duplicateTolerance = Math.min(length / columns / 4, Math.abs(width) / rows / 4, 0.1);
   const coordinates: Coordinates[] = [];
-  for (let row = minRow; row <= maxRow; row++) {
-    for (let column = minColumn; column <= maxColumn; column++) {
-      const x = column * spacing;
-      const y = row * spacing;
-      if (!insidePolygon({ x, y }, polygon)) continue;
-      if (existing.some((point) => Math.hypot(x - point.x, y - point.y) < duplicateTolerance)) {
+  for (let row = 0; row <= rows; row++) {
+    for (let column = 0; column <= columns; column++) {
+      const along = (column * length) / columns;
+      const across = (row * width) / rows;
+      const point = { x: along * cos - across * sin, y: along * sin + across * cos };
+      if (polygon.length && !insidePolygon(point, polygon)) continue;
+      if (existing.some(({ x, y }) => Math.hypot(x - point.x, y - point.y) < duplicateTolerance)) {
         continue;
       }
-      if (coordinates.length === gridLimit) return limitError;
-      coordinates.push(projection.unproject({ x: x * cos - y * sin, y: x * sin + y * cos }));
+      coordinates.push(projection.unproject(point));
     }
   }
   return { coordinates };

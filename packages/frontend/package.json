@@ -13,6 +13,7 @@
     "@app/common": "workspace:*",
     "@radix-ui/react-slot": "^1.5.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-hotkeys": "^0.29.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "immer": "^10.0.0",

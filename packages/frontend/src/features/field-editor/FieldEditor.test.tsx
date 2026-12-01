@@ -25,10 +25,22 @@ describe("field editor", () => {
     render(<App />);
     await user.click(screen.getByRole("button", { name: "Open field editor" }));
     const map = await screen.findByRole("region", { name: "Field map canvas" });
-    expect(within(map).getByRole("link", { name: "OpenStreetMap contributors" })).toBeTruthy();
+    expect(await within(map).findByRole("link", { name: "Esri World Imagery" })).toBeTruthy();
 
-    await user.type(screen.getByLabelText("Latitude, longitude"), "46.67, 11.16");
-    await user.click(screen.getByRole("button", { name: "Go to coordinates" }));
+    const fetchPlace = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        features: [{ geometry: { coordinates: [11.16, 46.67] }, properties: { name: "Merano" } }],
+      }),
+    );
+    onTestFinished(() => fetchPlace.mockRestore());
+    const search = screen.getByRole("searchbox", { name: "Go to" });
+    await user.type(search, "Merano");
+    await user.click(screen.getByRole("button", { name: "Go" }));
+    await user.click(await screen.findByRole("button", { name: "Merano" }));
+    expect(fetchPlace).toHaveBeenCalledOnce();
+    await user.clear(search);
+    await user.type(search, "46.67, 11.16");
+    await user.click(screen.getByRole("button", { name: "Go" }));
     await user.click(screen.getByRole("button", { name: "Boundary" }));
     map.focus();
     fireEvent.keyDown(map, { key: " ", code: "Space" });
@@ -60,11 +72,25 @@ describe("field editor", () => {
     fireEvent.mouseUp(map, { clientX: 23, clientY: 46 });
     expect(guide()).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Generate grid" }));
-    expect(screen.getByRole("status").textContent).toBe("Added 9 plants.");
-    expect(within(map).getAllByRole("button", { name: /^Plant \d+$/ })).toHaveLength(9);
-    await user.click(screen.getByRole("button", { name: "Generate grid" }));
-    expect(screen.getByRole("status").textContent).toBe("This grid has no new points to add.");
+    await user.click(screen.getByRole("button", { name: "Start grid" }));
+    for (const [clientX, clientY] of [
+      [22, 23],
+      [67, 23],
+      [52, 67],
+    ]) {
+      fireEvent.click(map, { clientX, clientY });
+    }
+    const plants = () => within(map).queryAllByRole("button", { name: /^Plant \d+$/ });
+    const count = plants().length;
+    expect(count).toBeGreaterThan(3);
+    await user.keyboard("{Control>}z{/Control}");
+    expect(plants()).toHaveLength(0);
+    await user.keyboard("{Control>}{Shift>}Z{/Shift}{/Control}");
+    expect(plants()).toHaveLength(count);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(plants()).toHaveLength(0);
+    await user.keyboard("{Control>}y{/Control}");
+    expect(plants()).toHaveLength(count);
 
     await user.click(screen.getByRole("button", { name: "Add field" }));
     expect(within(map).queryByRole("button", { name: "Pole 1" })).toBeNull();

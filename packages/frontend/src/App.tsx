@@ -98,9 +98,40 @@ export default function App() {
   const [crop, setCrop] = useState("All");
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [draftFields, setDraftFields] = useState<DraftField[]>([
-    { id: "first-field", name: "Field 1", closed: false, boundary: [], objects: [] },
-  ]);
+  const [history, setHistory] = useState<{
+    past: DraftField[][];
+    fields: DraftField[];
+    future: DraftField[][];
+  }>({
+    past: [],
+    fields: [{ id: "first-field", name: "Field 1", closed: false, boundary: [], objects: [] }],
+    future: [],
+  });
+
+  function changeFields(update: (fields: DraftField[]) => DraftField[]) {
+    setHistory(({ past, fields }) => ({
+      past: [...past.slice(-99), fields],
+      fields: update(fields),
+      future: [],
+    }));
+  }
+
+  function undoFieldEdit() {
+    setHistory((state) => {
+      const fields = state.past.at(-1);
+      return fields
+        ? { past: state.past.slice(0, -1), fields, future: [state.fields, ...state.future] }
+        : state;
+    });
+  }
+
+  function redoFieldEdit() {
+    setHistory((state) => {
+      const [fields, ...future] = state.future;
+      return fields ? { past: [...state.past, state.fields], fields, future } : state;
+    });
+  }
+
   if (inventoryOpen)
     return (
       <Suspense fallback={<main role="status">Loading inventory…</main>}>
@@ -117,8 +148,12 @@ export default function App() {
         }
       >
         <FieldEditor
-          fields={draftFields}
-          onChange={setDraftFields}
+          fields={history.fields}
+          onChange={changeFields}
+          undo={undoFieldEdit}
+          redo={redoFieldEdit}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
           onBack={() => setEditorOpen(false)}
         />
       </Suspense>
